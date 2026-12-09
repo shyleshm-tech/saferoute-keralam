@@ -615,27 +615,41 @@ function detectCurrentLocation(){
 /* ---------- Nearby emergency destinations ---------- */
 
 async function loadNearbyHospitals(lat,lon){
-  // Overpass endpoints can be overloaded. Use a bounded request and fail over
-  // to another public endpoint instead of leaving the UI stuck on "Loading".
+  // Use cached nearby hospital data immediately, then refresh in background.
+  const cacheKey="saferoute_hospitals_v1";
+  let cacheShown=false;
+  try{
+    const cached=JSON.parse(localStorage.getItem(cacheKey)||"null");
+    if(cached && Array.isArray(cached.items) &&
+       Date.now()-cached.savedAt<7*24*60*60*1000 &&
+       haversineKm({lat,lon},{lat:cached.lat,lon:cached.lon})<5){
+      nearbyHospitals=cached.items.map(h=>({...h,
+        distanceKm:haversineKm({lat,lon},{lat:h.lat,lon:h.lon})}))
+        .sort((a,b)=>a.distanceKm-b.distanceKm);
+      renderEmergencyDestinations();
+      const status=document.getElementById("status");
+      if(status) status.textContent="Showing saved nearby hospitals while checking for updated data...";
+      cacheShown=true;
+    }
+  }catch(err){console.warn("Hospital cache unavailable:",err);}
+
+  // Smaller query radius and hard timeout help avoid overloaded Overpass servers.
   const endpoints=[
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter"
   ];
-
   const query=`
-[out:json][timeout:18];
+[out:json][timeout:12];
 (
-  nwr["amenity"="hospital"](around:15000,${lat},${lon});
-  nwr["healthcare"="hospital"](around:15000,${lat},${lon});
+  nwr["amenity"="hospital"](around:10000,${lat},${lon});
+  nwr["healthcare"="hospital"](around:10000,${lat},${lon});
 );
 out center tags;
 `;
-
-  let lastError=null;
   for(const endpoint of endpoints){
     const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),20000);
+    const timer=setTimeout(()=>controller.abort(),15000);
     try{
       const response=await fetch(endpoint,{
         method:"POST",
@@ -643,24 +657,25 @@ out center tags;
         headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},
         signal:controller.signal
       });
-      if(!response.ok) throw new Error("Hospital search server returned HTTP "+response.status);
+      if(!response.ok) throw new Error("HTTP "+response.status);
       const data=await response.json();
-
       nearbyHospitals=deduplicateHospitals(
-        (data.elements || []).map(normalizeHospital).filter(Boolean)
+        (data.elements||[]).map(normalizeHospital).filter(Boolean)
       ).sort((a,b)=>a.distanceKm-b.distanceKm);
-
+      try{
+        localStorage.setItem(cacheKey,JSON.stringify({
+          lat,lon,savedAt:Date.now(),items:nearbyHospitals
+        }));
+      }catch(e){console.warn("Hospital cache save failed:",e);}
       return nearbyHospitals;
     }catch(err){
-      lastError=err;
-      console.warn("Hospital search endpoint failed:",endpoint,err);
-    }finally{
-      clearTimeout(timer);
-    }
+      console.warn("Hospital endpoint failed:",endpoint,err);
+    }finally{clearTimeout(timer);}
   }
-  throw new Error("Nearby hospital search timed out or is temporarily unavailable. Please retry in a moment.");
+  // Use cached data if every live endpoint is unavailable.
+  if(cacheShown || nearbyHospitals.length) return nearbyHospitals;
+  throw new Error("Nearby hospital data is temporarily unavailable. Check your internet connection and try GPS again.");
 }
-
 async function loadNearbyReliefCamps(lat,lon){
   /*
    * Relief camps are less consistently tagged in OpenStreetMap than hospitals.
