@@ -244,6 +244,106 @@ body,.card,header{transition-duration:.35s}
 @media(max-width:1000px){header{padding:20px 20px 0}.road{margin:16px -20px 0}.chip{font-size:12px;padding:6px 10px}}
 @media(prefers-reduced-motion:reduce){.rider{left:20px!important}}
 </style>
+<style id="v6-glass">
+/* ===== v6: glass / transparent design ===== */
+:root{
+  --glass:rgba(255,255,255,.52);
+  --glass-strong:rgba(255,255,255,.72);
+  --glass-edge:rgba(255,255,255,.75);
+  --glass-shadow:0 8px 32px rgba(31,70,92,.16);
+  --blur:blur(18px) saturate(170%);
+}
+[data-theme="dark"]{
+  --glass:rgba(16,34,50,.50);
+  --glass-strong:rgba(18,38,56,.72);
+  --glass-edge:rgba(160,205,230,.16);
+  --glass-shadow:0 8px 32px rgba(0,0,0,.45);
+}
+html{background:var(--canvas)}
+body{background:transparent;position:relative;min-height:100vh}
+
+/* Soft colour blobs drifting behind the glass */
+body::before,body::after{content:"";position:fixed;z-index:-1;border-radius:50%;filter:blur(70px);opacity:.75;pointer-events:none}
+body::before{width:560px;height:560px;left:-120px;top:120px;background:radial-gradient(circle at 30% 30%,#3fd0d8,#1c8fb3 60%,transparent 72%);animation:blobA 22s ease-in-out infinite alternate}
+body::after{width:520px;height:520px;right:-100px;bottom:-60px;background:radial-gradient(circle at 60% 40%,#ff8a6b,#e0486f 55%,transparent 72%);animation:blobB 26s ease-in-out infinite alternate;opacity:.55}
+@keyframes blobA{to{transform:translate(180px,120px) scale(1.15)}}
+@keyframes blobB{to{transform:translate(-200px,-140px) scale(1.1)}}
+[data-theme="dark"] body::before{opacity:.38}
+[data-theme="dark"] body::after{opacity:.30}
+
+/* Glass surfaces */
+.card{background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);
+  border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow),inset 0 1px 0 rgba(255,255,255,.55)}
+[data-theme="dark"] .card{box-shadow:var(--glass-shadow),inset 0 1px 0 rgba(255,255,255,.07)}
+.card:hover{box-shadow:0 12px 40px rgba(31,70,92,.24),inset 0 1px 0 rgba(255,255,255,.6)}
+[data-theme="dark"] .card:hover{box-shadow:0 12px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.09)}
+
+header{background:rgba(10,30,44,.62);backdrop-filter:blur(20px) saturate(160%);-webkit-backdrop-filter:blur(20px) saturate(160%);
+  border-bottom:1px solid rgba(255,255,255,.14)}
+[data-theme="dark"] header{background:rgba(4,12,18,.6)}
+
+input,select{background-color:rgba(255,255,255,.55);border:1.5px solid rgba(255,255,255,.7);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+input:hover,select:hover{background-color:rgba(255,255,255,.75)}
+input:focus,select:focus{background-color:rgba(255,255,255,.9)}
+[data-theme="dark"] input,[data-theme="dark"] select{background-color:rgba(8,22,34,.55);border-color:rgba(160,205,230,.18)}
+[data-theme="dark"] input:focus,[data-theme="dark"] select:focus{background-color:rgba(8,22,34,.85)}
+input[type=file]{background:rgba(255,255,255,.4)}
+[data-theme="dark"] input[type=file]{background:rgba(8,22,34,.4)}
+
+.status{background:rgba(228,243,244,.6);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.7)}
+[data-theme="dark"] .status{background:rgba(17,52,59,.55);border-color:rgba(160,205,230,.18)}
+.status.is-error{background:rgba(253,236,235,.7)}
+[data-theme="dark"] .status.is-error{background:rgba(58,23,19,.65)}
+
+th{background:rgba(255,255,255,.45);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+[data-theme="dark"] th{background:rgba(13,28,41,.55)}
+th,td{border-bottom-color:rgba(120,150,170,.22)}
+.results tbody tr:hover{background:rgba(255,255,255,.4)}
+[data-theme="dark"] .results tbody tr:hover{background:rgba(255,255,255,.05)}
+.results tbody tr.best,.best{background:rgba(46,204,113,.18)}
+[data-theme="dark"] .results tbody tr.best,[data-theme="dark"] .best{background:rgba(46,204,113,.16)}
+.route-box{background:linear-gradient(90deg,rgba(46,204,113,.18),rgba(255,255,255,.25));border:1px solid rgba(255,255,255,.55);border-left:5px solid var(--ok)}
+[data-theme="dark"] .route-box{background:linear-gradient(90deg,rgba(46,204,113,.18),rgba(255,255,255,.03));border-color:rgba(160,205,230,.16);border-left:5px solid var(--ok)}
+
+.hospital-item{border-bottom-color:rgba(120,150,170,.22)}
+.hospital-item:hover{background:rgba(255,255,255,.5);border-color:rgba(255,255,255,.8)}
+[data-theme="dark"] .hospital-item:hover{background:rgba(255,255,255,.07);border-color:rgba(160,205,230,.2)}
+
+.suggestions:not(:empty){background:var(--glass-strong);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border-color:var(--glass-edge)}
+.suggestion{background:transparent}
+.suggestion:hover{background:rgba(10,124,134,.14)}
+[data-theme="dark"] .suggestion{background:transparent}
+
+.legend,.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--glass-strong);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border:1px solid var(--glass-edge);color:var(--ink)}
+.leaflet-bar a{background:var(--glass-strong);color:var(--ink);border-color:var(--glass-edge);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.leaflet-control-attribution{background:var(--glass)!important;backdrop-filter:blur(6px)}
+#map{box-shadow:inset 0 0 0 1px var(--glass-edge)}
+main>.card:first-child{padding:8px}
+#routePurpose{background:rgba(255,247,237,.6)!important;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+[data-theme="dark"] #routePurpose{background:rgba(51,33,15,.6)!important}
+
+/* Glass buttons in hero */
+.hero-actions{display:flex;gap:8px;flex:none}
+#voiceToggle{width:42px;height:42px;padding:0;margin:0;border-radius:50%;flex:none;font-size:18px;line-height:1;
+  background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);box-shadow:none;backdrop-filter:blur(8px)}
+#voiceToggle:hover{background:rgba(255,255,255,.2);transform:scale(1.08)}
+#voiceToggle.speaking{animation:voicePulse 1s ease-in-out infinite;background:rgba(46,204,113,.35);border-color:rgba(46,204,113,.7)}
+#voiceToggle.off{opacity:.55}
+@keyframes voicePulse{0%,100%{box-shadow:0 0 0 0 rgba(46,204,113,.55)}50%{box-shadow:0 0 0 10px rgba(46,204,113,0)}}
+
+/* Spoken caption banner */
+#voiceCaption{position:fixed;left:50%;bottom:22px;transform:translate(-50%,30px);opacity:0;pointer-events:none;z-index:6000;
+  max-width:min(92vw,560px);padding:12px 18px;border-radius:16px;font-size:14px;font-weight:600;color:var(--ink);
+  background:var(--glass-strong);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--glass-edge);
+  box-shadow:var(--glass-shadow);transition:opacity .35s var(--ease),transform .35s var(--ease)}
+#voiceCaption.show{opacity:1;transform:translate(-50%,0)}
+
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .card{background:var(--surface)}header{background:var(--hero)}
+}
+@media(prefers-reduced-motion:reduce){body::before,body::after{animation:none!important}}
+</style>
 </head>
 
 <body>
@@ -260,7 +360,10 @@ body,.card,header{transition-duration:.35s}
         <span class="chip" id="clock">--:--:--</span>
       </div>
     </div>
-    <button id="themeToggle" type="button" aria-label="Switch light or dark theme" title="Switch theme">🌙</button>
+    <div class="hero-actions">
+      <button id="voiceToggle" type="button" aria-label="Turn voice alerts on or off" aria-pressed="true" title="Voice alerts">🔊</button>
+      <button id="themeToggle" type="button" aria-label="Switch light or dark theme" title="Switch theme">🌙</button>
+    </div>
   </div>
   <div class="road" aria-hidden="true">
     <svg class="rider" width="56" height="28" viewBox="0 0 56 28">
@@ -2018,6 +2121,94 @@ function animateNumber(el,to,decimals){
     if(mn) animateNumber(document.getElementById("statEta"),parseFloat(mn[1]),0);
   }).observe(best,{childList:true,subtree:true});
 })();
+
+/* ============ v6: voice alert when a route is found ============ */
+(function voiceAlerts(){
+  const btn=document.getElementById("voiceToggle");
+  const caption=document.getElementById("voiceCaption");
+  const best=document.getElementById("bestRoute");
+  const synth=window.speechSynthesis;
+
+  if(!synth || typeof SpeechSynthesisUtterance==="undefined"){ btn.style.display="none"; return; }
+
+  let enabled=true;
+  try{ enabled=localStorage.getItem("saferoute-voice")!=="off"; }catch(e){}
+
+  function paint(){
+    btn.textContent=enabled?"🔊":"🔇";
+    btn.classList.toggle("off",!enabled);
+    btn.setAttribute("aria-pressed",String(enabled));
+    btn.title=enabled?"Voice alerts on (click to mute)":"Voice alerts off (click to turn on)";
+  }
+  paint();
+
+  let voices=[];
+  function loadVoices(){ voices=synth.getVoices()||[]; }
+  loadVoices();
+  if(synth.onvoiceschanged!==undefined) synth.onvoiceschanged=loadVoices;
+
+  function pickVoice(){
+    return voices.find(v=>/en[-_]IN/i.test(v.lang)) ||
+           voices.find(v=>/^en/i.test(v.lang)) || null;
+  }
+
+  let captionTimer=null;
+  function showCaption(text){
+    caption.textContent="🔊 "+text;
+    caption.classList.add("show");
+    clearTimeout(captionTimer);
+    captionTimer=setTimeout(()=>caption.classList.remove("show"),9000);
+  }
+
+  function speak(text){
+    showCaption(text);
+    try{
+      synth.cancel();
+      const u=new SpeechSynthesisUtterance(text);
+      const v=pickVoice();
+      if(v){ u.voice=v; u.lang=v.lang; } else { u.lang="en-IN"; }
+      u.rate=1; u.pitch=1; u.volume=1;
+      u.onstart=()=>btn.classList.add("speaking");
+      u.onend=u.onerror=()=>btn.classList.remove("speaking");
+      synth.speak(u);
+    }catch(e){ console.warn("Voice alert failed",e); }
+  }
+
+  btn.addEventListener("click",()=>{
+    enabled=!enabled;
+    try{ localStorage.setItem("saferoute-voice",enabled?"on":"off"); }catch(e){}
+    paint();
+    if(enabled) speak("Voice alerts on.");
+    else { synth.cancel(); caption.classList.remove("show"); btn.classList.remove("speaking"); }
+  });
+
+  /* Speak whenever a new recommended route appears */
+  let lastSpoken="";
+  new MutationObserver(()=>{
+    const box=best.querySelector(".route-box");
+    if(!box || !enabled) return;
+
+    const lines=box.innerHTML.split(/<br\s*\/?>/i).map(h=>{
+      const d=document.createElement("div"); d.innerHTML=h; return d.textContent.trim();
+    });
+    const isAmb=(lines[0]||"").includes("Ambulance");
+    let dest=(lines[1]||"").replace(/^[^:]*:\s*/,"").trim();
+    const km=(box.textContent.match(/Actual road distance:\s*([\d.]+)\s*km/)||[])[1];
+    const mn=(box.textContent.match(/Estimated driving time:\s*([\d.]+)\s*min/)||[])[1];
+    const close=/CLOSE DECISION/i.test(box.textContent);
+
+    let msg="Safest route found"+(dest ? " to "+dest : "")+".";
+    if(km) msg+=" Distance "+parseFloat(km).toFixed(1)+" kilometres.";
+    if(mn) msg+=" Estimated time "+Math.round(parseFloat(mn))+" minutes.";
+    if(close) msg+=" This is a close decision. Verify road conditions before dispatch.";
+    else if(isAmb) msg+=" Proceed with caution.";
+
+    const key=msg+Date.now();            // speak every time a route is calculated
+    if(key===lastSpoken) return;
+    lastSpoken=key;
+    speak(msg);
+  }).observe(best,{childList:true});
+})();
 renderWeights();
 onVehicleTypeChange();
 initMap();
@@ -2028,5 +2219,6 @@ initMap();
       Your browser must also allow location access.
     </div>
     
+<div id="voiceCaption" role="status" aria-live="polite"></div>
 </body>
 </html>
