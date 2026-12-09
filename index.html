@@ -325,9 +325,9 @@ main>.card:first-child{padding:8px}
 
 /* Glass buttons in hero */
 .hero-actions{display:flex;gap:8px;flex:none}
-#voiceToggle{width:42px;height:42px;padding:0;margin:0;border-radius:50%;flex:none;font-size:18px;line-height:1;
+#voiceTest,#voiceToggle{width:42px;height:42px;padding:0;margin:0;border-radius:50%;flex:none;font-size:18px;line-height:1;
   background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);box-shadow:none;backdrop-filter:blur(8px)}
-#voiceToggle:hover{background:rgba(255,255,255,.2);transform:scale(1.08)}
+#voiceTest:hover,#voiceToggle:hover{background:rgba(255,255,255,.2);transform:scale(1.08)}
 #voiceToggle.speaking{animation:voicePulse 1s ease-in-out infinite;background:rgba(46,204,113,.35);border-color:rgba(46,204,113,.7)}
 #voiceToggle.off{opacity:.55}
 @keyframes voicePulse{0%,100%{box-shadow:0 0 0 0 rgba(46,204,113,.55)}50%{box-shadow:0 0 0 10px rgba(46,204,113,0)}}
@@ -361,6 +361,7 @@ main>.card:first-child{padding:8px}
       </div>
     </div>
     <div class="hero-actions">
+      <button id="voiceTest" type="button" aria-label="Test voice" title="Test voice">🗣️</button>
       <button id="voiceToggle" type="button" aria-label="Turn voice alerts on or off" aria-pressed="true" title="Voice alerts">🔊</button>
       <button id="themeToggle" type="button" aria-label="Switch light or dark theme" title="Switch theme">🌙</button>
     </div>
@@ -2122,37 +2123,71 @@ function animateNumber(el,to,decimals){
   }).observe(best,{childList:true,subtree:true});
 })();
 
-/* ============ v6: voice alert when a route is found (robust) ============ */
+/* ============ v7: voice + chime alert with built-in diagnostics ============ */
 (function voiceAlerts(){
   const btn=document.getElementById("voiceToggle");
+  const testBtn=document.getElementById("voiceTest");
   const caption=document.getElementById("voiceCaption");
   const best=document.getElementById("bestRoute");
   const synth=window.speechSynthesis;
-
-  if(!synth || typeof SpeechSynthesisUtterance==="undefined"){
-    btn.title="Voice is not supported in this browser";
-    btn.textContent="🔇"; btn.classList.add("off");
-    return;
-  }
+  const hasSpeech=!!synth && typeof SpeechSynthesisUtterance!=="undefined";
 
   let enabled=true;
   try{ enabled=localStorage.getItem("saferoute-voice")!=="off"; }catch(e){}
-
   function paint(){
     btn.textContent=enabled?"🔊":"🔇";
     btn.classList.toggle("off",!enabled);
     btn.setAttribute("aria-pressed",String(enabled));
-    btn.title=enabled?"Voice alerts on (click to test / mute)":"Voice alerts off (click to turn on)";
+    btn.title=enabled?"Alerts ON — click to mute":"Alerts MUTED — click to turn on";
   }
   paint();
 
-  /* ---- voices: prefer ones installed on the device (they work offline) ---- */
-  let voices=[];
-  function loadVoices(){ voices=synth.getVoices()||[]; }
-  loadVoices();
-  if(synth.addEventListener) synth.addEventListener("voiceschanged",loadVoices);
-  else synth.onvoiceschanged=loadVoices;
+  let captionTimer=null;
+  function showCaption(text,isError,ms){
+    caption.textContent=(isError?"⚠️ ":"🔊 ")+text;
+    caption.classList.add("show");
+    clearTimeout(captionTimer);
+    captionTimer=setTimeout(()=>caption.classList.remove("show"),ms||(isError?14000:9000));
+  }
 
+  /* ---------- Chime (works even when text-to-speech does not) ---------- */
+  let audioCtx=null;
+  function getCtx(){
+    try{
+      if(!audioCtx){ const AC=window.AudioContext||window.webkitAudioContext; if(AC) audioCtx=new AC(); }
+      if(audioCtx && audioCtx.state==="suspended") audioCtx.resume();
+    }catch(e){}
+    return audioCtx;
+  }
+  function chime(){
+    const ctx=getCtx(); if(!ctx) return;
+    const t=ctx.currentTime;
+    [[880,0],[1175,.16],[1568,.32]].forEach(([f,d])=>{
+      const o=ctx.createOscillator(), g=ctx.createGain();
+      o.type="sine"; o.frequency.value=f;
+      g.gain.setValueAtTime(0,t+d);
+      g.gain.linearRampToValueAtTime(.22,t+d+.02);
+      g.gain.exponentialRampToValueAtTime(.001,t+d+.28);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(t+d); o.stop(t+d+.3);
+    });
+  }
+  // unlock audio + speech on first interaction
+  function unlock(){
+    getCtx();
+    if(hasSpeech){ try{ const u=new SpeechSynthesisUtterance(" "); u.volume=0; synth.speak(u);}catch(e){} }
+  }
+  ["pointerdown","click","keydown","touchstart"].forEach(ev=>
+    window.addEventListener(ev,unlock,{once:true,capture:true,passive:true}));
+
+  /* ---------- Voices ---------- */
+  let voices=[];
+  function loadVoices(){ if(hasSpeech) voices=synth.getVoices()||[]; }
+  loadVoices();
+  if(hasSpeech){
+    if(synth.addEventListener) synth.addEventListener("voiceschanged",loadVoices);
+    else synth.onvoiceschanged=loadVoices;
+  }
   function pickVoice(){
     if(!voices.length) loadVoices();
     const en=voices.filter(v=>/^en/i.test(v.lang));
@@ -2162,88 +2197,78 @@ function animateNumber(el,to,decimals){
            en[0] || voices.find(v=>v.localService) || voices[0] || null;
   }
 
-  let captionTimer=null;
-  function showCaption(text,isError){
-    caption.textContent=(isError?"⚠️ ":"🔊 ")+text;
-    caption.classList.add("show");
-    clearTimeout(captionTimer);
-    captionTimer=setTimeout(()=>caption.classList.remove("show"),isError?12000:9000);
-  }
-
-  /* Browsers only allow sound after the person has interacted with the page.
-     Unlock the speech engine silently on the very first tap/click/key. */
-  let unlocked=false;
-  function unlock(){
-    if(unlocked) return;
-    unlocked=true;
-    try{
-      const u=new SpeechSynthesisUtterance(" ");
-      u.volume=0;
-      synth.speak(u);
-    }catch(e){}
-  }
-  ["pointerdown","click","keydown","touchstart"].forEach(ev=>
-    window.addEventListener(ev,unlock,{once:true,capture:true,passive:true}));
-
-  let keepAlive=null;        // holds a reference so the browser can't garbage-collect the utterance
-  let retried=false;
-
-  function doSpeak(text,useVoice){
+  /* ---------- Speaking ---------- */
+  let keepAlive=null, retried=false;
+  function doSpeak(text,useVoice,diag){
     const u=new SpeechSynthesisUtterance(text);
     keepAlive=u;
     const v=useVoice ? pickVoice() : null;
     if(v){ u.voice=v; u.lang=v.lang; } else { u.lang="en-US"; }
     u.rate=1; u.pitch=1; u.volume=1;
-
     u.onstart=()=>btn.classList.add("speaking");
     u.onend=()=>{ btn.classList.remove("speaking"); keepAlive=null; };
     u.onerror=ev=>{
       btn.classList.remove("speaking");
-      console.warn("Speech error:",ev && ev.error, v && v.name);
       const err=ev && ev.error;
-      if(err==="canceled" || err==="interrupted") return;
-      if(!retried){                       // retry once with the browser's default voice
-        retried=true;
-        setTimeout(()=>doSpeak(text,false),150);
-        return;
-      }
-      if(err==="not-allowed")
-        showCaption("Your browser blocked sound. Click anywhere on the page, then press the 🔊 button to test.",true);
-      else
-        showCaption("Voice could not play ("+(err||"unknown error")+"). Check your device volume and text-to-speech voices.",true);
+      console.warn("Speech error:",err,v && v.name);
+      if(err==="canceled"||err==="interrupted") return;
+      if(!retried){ retried=true; setTimeout(()=>doSpeak(text,false,diag),150); return; }
+      showCaption("Voice failed ("+(err||"unknown")+"). A chime was played instead. Check Windows volume and speech voices.",true);
     };
-    try{
-      if(synth.paused) synth.resume();
-      synth.speak(u);
-    }catch(e){
-      console.warn("Voice alert failed",e);
-      showCaption("Voice could not start in this browser.",true);
-    }
+    try{ if(synth.paused) synth.resume(); synth.speak(u); }
+    catch(e){ showCaption("Voice could not start in this browser.",true); }
+
+    // Watchdog: if nothing starts within 2.5 s, tell the person.
+    setTimeout(()=>{
+      if(keepAlive===u && !synth.speaking && !btn.classList.contains("speaking")){
+        showCaption("The browser did not start speaking. Voices found: "+voices.length+
+          ". Try Chrome or Edge, and make sure a text-to-speech voice is installed.",true);
+      }
+    },2500);
   }
 
-  function speak(text){
+  function speak(text,withChime){
     showCaption(text,false);
+    if(withChime!==false) chime();
+    if(!hasSpeech){
+      showCaption("This browser has no text-to-speech. Use Chrome or Edge. (Chime played.)",true);
+      return;
+    }
     retried=false;
     try{ synth.cancel(); }catch(e){}
-    // A short delay after cancel() avoids a Chrome/Edge bug where the new phrase is dropped.
-    setTimeout(()=>doSpeak(text,true),120);
+    setTimeout(()=>doSpeak(text,true),withChime===false?120:700);   // speak after the chime
   }
-  window.speakAlert=speak;   // handy for testing in the console: speakAlert("Hello")
+  window.speakAlert=speak;
 
+  /* ---------- Buttons ---------- */
   btn.addEventListener("click",()=>{
     enabled=!enabled;
     try{ localStorage.setItem("saferoute-voice",enabled?"on":"off"); }catch(e){}
     paint();
-    if(enabled){
-      const v=pickVoice();
-      speak("Voice alerts on."+(v?"":" No voices were found on this device."));
-    }else{
-      try{synth.cancel();}catch(e){}
-      caption.classList.remove("show"); btn.classList.remove("speaking");
+    if(enabled) showCaption("Route alerts are ON.",false,3000);
+    else{
+      try{ synth&&synth.cancel(); }catch(e){}
+      btn.classList.remove("speaking");
+      showCaption("Route alerts are muted.",false,3000);
     }
   });
 
-  /* ---- announce when a recommended route appears ---- */
+  testBtn.addEventListener("click",()=>{
+    loadVoices();
+    const v=hasSpeech ? pickVoice() : null;
+    const info=!hasSpeech
+      ? "No speech support in this browser."
+      : "Voices found: "+voices.length+(v ? ". Using: "+v.name+(v.localService?" (on-device)":" (online)") : ". None available.");
+    console.log("[SafeRoute voice]",info,voices.map(x=>x.name+" ["+x.lang+"]"));
+    chime();
+    showCaption("Testing… "+info,false,7000);
+    if(!hasSpeech) return;
+    retried=false;
+    try{ synth.cancel(); }catch(e){}
+    setTimeout(()=>doSpeak("Voice test. Safest route found. Distance four point two kilometres. Estimated time nine minutes.",true),700);
+  });
+
+  /* ---------- Announce when a route is found ---------- */
   function announceFrom(box){
     const lines=box.innerHTML.split(/<br\s*\/?>/i).map(h=>{
       const d=document.createElement("div"); d.innerHTML=h; return d.textContent.trim();
@@ -2253,15 +2278,13 @@ function animateNumber(el,to,decimals){
     const km=(box.textContent.match(/Actual road distance:\s*([\d.]+)\s*km/)||[])[1];
     const mn=(box.textContent.match(/Estimated driving time:\s*([\d.]+)\s*min/)||[])[1];
     const close=/CLOSE DECISION/i.test(box.textContent);
-
     let msg="Safest route found"+(dest ? " to "+dest : "")+".";
     if(km) msg+=" Distance "+parseFloat(km).toFixed(1)+" kilometres.";
     if(mn) msg+=" Estimated time "+Math.round(parseFloat(mn))+" minutes.";
-    if(close) msg+=" This is a close decision. Verify road conditions before dispatch.";
-    else if(isAmb) msg+=" Proceed with caution.";
+    msg+= close ? " This is a close decision. Verify road conditions before dispatch."
+                : (isAmb ? " Proceed with caution." : "");
     speak(msg);
   }
-
   new MutationObserver(()=>{
     const box=best.querySelector(".route-box");
     if(box && enabled) announceFrom(box);
