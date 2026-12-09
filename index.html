@@ -361,7 +361,7 @@ main>.card:first-child{padding:8px}
       </div>
     </div>
     <div class="hero-actions">
-      <button id="voiceTest" type="button" aria-label="Test voice" title="Test voice">🗣️</button>
+      <button id="voiceTest" type="button" aria-label="Test voice" title="Test voice alerts">🗣️</button>
       <button id="voiceToggle" type="button" aria-label="Turn voice alerts on or off" aria-pressed="true" title="Voice alerts">🔊</button>
       <button id="themeToggle" type="button" aria-label="Switch light or dark theme" title="Switch theme">🌙</button>
     </div>
@@ -2123,172 +2123,235 @@ function animateNumber(el,to,decimals){
   }).observe(best,{childList:true,subtree:true});
 })();
 
-/* ============ v7: voice + chime alert with built-in diagnostics ============ */
+/* ============ v8: reliable voice alerts + ETA / recommended-route announcement ============ */
 (function voiceAlerts(){
-  const btn=document.getElementById("voiceToggle");
-  const testBtn=document.getElementById("voiceTest");
-  const caption=document.getElementById("voiceCaption");
-  const best=document.getElementById("bestRoute");
-  const synth=window.speechSynthesis;
-  const hasSpeech=!!synth && typeof SpeechSynthesisUtterance!=="undefined";
+  const btn = document.getElementById("voiceToggle");
+  const testBtn = document.getElementById("voiceTest");
+  const caption = document.getElementById("voiceCaption");
+  const best = document.getElementById("bestRoute");
+  const synth = window.speechSynthesis;
+  const hasSpeech = !!synth && typeof window.SpeechSynthesisUtterance !== "undefined";
 
-  let enabled=true;
-  try{ enabled=localStorage.getItem("saferoute-voice")!=="off"; }catch(e){}
+  let enabled = true;
+  let voices = [];
+  let activeUtterance = null;
+  let captionTimer = null;
+  let lastAnnouncement = "";
+  let observerTimer = null;
+  let audioCtx = null;
+
+  try { enabled = localStorage.getItem("saferoute-voice") !== "off"; } catch(e) {}
+
   function paint(){
-    btn.textContent=enabled?"🔊":"🔇";
-    btn.classList.toggle("off",!enabled);
-    btn.setAttribute("aria-pressed",String(enabled));
-    btn.title=enabled?"Alerts ON — click to mute":"Alerts MUTED — click to turn on";
+    btn.textContent = enabled ? "🔊" : "🔇";
+    btn.classList.toggle("off", !enabled);
+    btn.setAttribute("aria-pressed", String(enabled));
+    btn.title = enabled ? "Voice alerts ON — click to mute" : "Voice alerts OFF — click to enable";
   }
   paint();
 
-  let captionTimer=null;
-  function showCaption(text,isError,ms){
-    caption.textContent=(isError?"⚠️ ":"🔊 ")+text;
+  function showCaption(message, isError, ms){
+    caption.textContent = (isError ? "⚠️ " : "🔊 ") + message;
     caption.classList.add("show");
     clearTimeout(captionTimer);
-    captionTimer=setTimeout(()=>caption.classList.remove("show"),ms||(isError?14000:9000));
+    captionTimer = setTimeout(() => caption.classList.remove("show"), ms || (isError ? 12000 : 7000));
   }
 
-  /* ---------- Chime (works even when text-to-speech does not) ---------- */
-  let audioCtx=null;
-  function getCtx(){
-    try{
-      if(!audioCtx){ const AC=window.AudioContext||window.webkitAudioContext; if(AC) audioCtx=new AC(); }
-      if(audioCtx && audioCtx.state==="suspended") audioCtx.resume();
-    }catch(e){}
-    return audioCtx;
+  function loadVoices(){
+    if (!hasSpeech) return [];
+    voices = synth.getVoices() || [];
+    return voices;
   }
-  function chime(){
-    const ctx=getCtx(); if(!ctx) return;
-    const t=ctx.currentTime;
-    [[880,0],[1175,.16],[1568,.32]].forEach(([f,d])=>{
-      const o=ctx.createOscillator(), g=ctx.createGain();
-      o.type="sine"; o.frequency.value=f;
-      g.gain.setValueAtTime(0,t+d);
-      g.gain.linearRampToValueAtTime(.22,t+d+.02);
-      g.gain.exponentialRampToValueAtTime(.001,t+d+.28);
-      o.connect(g); g.connect(ctx.destination);
-      o.start(t+d); o.stop(t+d+.3);
-    });
-  }
-  // unlock audio + speech on first interaction
-  function unlock(){
-    getCtx();
-    if(hasSpeech){ try{ const u=new SpeechSynthesisUtterance(" "); u.volume=0; synth.speak(u);}catch(e){} }
-  }
-  ["pointerdown","click","keydown","touchstart"].forEach(ev=>
-    window.addEventListener(ev,unlock,{once:true,capture:true,passive:true}));
-
-  /* ---------- Voices ---------- */
-  let voices=[];
-  function loadVoices(){ if(hasSpeech) voices=synth.getVoices()||[]; }
-  loadVoices();
-  if(hasSpeech){
-    if(synth.addEventListener) synth.addEventListener("voiceschanged",loadVoices);
-    else synth.onvoiceschanged=loadVoices;
-  }
-  function pickVoice(){
-    if(!voices.length) loadVoices();
-    const en=voices.filter(v=>/^en/i.test(v.lang));
-    return en.find(v=>v.localService && /en[-_]IN/i.test(v.lang)) ||
-           en.find(v=>v.localService) ||
-           en.find(v=>/en[-_]IN/i.test(v.lang)) ||
-           en[0] || voices.find(v=>v.localService) || voices[0] || null;
+  if (hasSpeech) {
+    loadVoices();
+    if (synth.addEventListener) synth.addEventListener("voiceschanged", loadVoices);
+    else synth.onvoiceschanged = loadVoices;
   }
 
-  /* ---------- Speaking ---------- */
-  let keepAlive=null, retried=false;
-  function doSpeak(text,useVoice,diag){
-    const u=new SpeechSynthesisUtterance(text);
-    keepAlive=u;
-    const v=useVoice ? pickVoice() : null;
-    if(v){ u.voice=v; u.lang=v.lang; } else { u.lang="en-US"; }
-    u.rate=1; u.pitch=1; u.volume=1;
-    u.onstart=()=>btn.classList.add("speaking");
-    u.onend=()=>{ btn.classList.remove("speaking"); keepAlive=null; };
-    u.onerror=ev=>{
-      btn.classList.remove("speaking");
-      const err=ev && ev.error;
-      console.warn("Speech error:",err,v && v.name);
-      if(err==="canceled"||err==="interrupted") return;
-      if(!retried){ retried=true; setTimeout(()=>doSpeak(text,false,diag),150); return; }
-      showCaption("Voice failed ("+(err||"unknown")+"). A chime was played instead. Check Windows volume and speech voices.",true);
-    };
-    try{ if(synth.paused) synth.resume(); synth.speak(u); }
-    catch(e){ showCaption("Voice could not start in this browser.",true); }
-
-    // Watchdog: if nothing starts within 2.5 s, tell the person.
-    setTimeout(()=>{
-      if(keepAlive===u && !synth.speaking && !btn.classList.contains("speaking")){
-        showCaption("The browser did not start speaking. Voices found: "+voices.length+
-          ". Try Chrome or Edge, and make sure a text-to-speech voice is installed.",true);
-      }
-    },2500);
+  function chooseVoice(){
+    loadVoices();
+    const english = voices.filter(v => /^en([_-]|$)/i.test(v.lang || ""));
+    return english.find(v => /en[-_]IN/i.test(v.lang)) ||
+           english.find(v => v.localService) ||
+           english[0] || voices.find(v => v.localService) || voices[0] || null;
   }
 
-  function speak(text,withChime){
-    showCaption(text,false);
-    if(withChime!==false) chime();
-    if(!hasSpeech){
-      showCaption("This browser has no text-to-speech. Use Chrome or Edge. (Chime played.)",true);
+  function playChime(){
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!audioCtx) audioCtx = new AudioContextClass();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const now = audioCtx.currentTime;
+      [[880,0],[1175,.14],[1568,.28]].forEach(([frequency, offset]) => {
+        const oscillator = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        oscillator.type = "sine";
+        oscillator.frequency.value = frequency;
+        gain.gain.setValueAtTime(.0001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(.16, now + offset + .025);
+        gain.gain.exponentialRampToValueAtTime(.0001, now + offset + .25);
+        oscillator.connect(gain);
+        gain.connect(audioCtx.destination);
+        oscillator.start(now + offset);
+        oscillator.stop(now + offset + .27);
+      });
+    } catch(e) { console.warn("[SafeRoute] Chime unavailable:", e); }
+  }
+
+  // Call on the first real user interaction. Do not enqueue a silent
+  // speech utterance here: some browsers leave it queued and block later speech.
+  function unlockAudio(){
+    try {
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+      loadVoices();
+    } catch(e) {}
+  }
+  ["pointerdown","keydown","touchstart"].forEach(eventName =>
+    window.addEventListener(eventName, unlockAudio, {once:true, capture:true})
+  );
+
+  function speak(message, withChime){
+    if (!enabled) return;
+    showCaption(message, false);
+    if (withChime !== false) playChime();
+
+    if (!hasSpeech) {
+      showCaption("Text-to-speech is not available in this browser. Try the latest Chrome or Edge.", true);
       return;
     }
-    retried=false;
-    try{ synth.cancel(); }catch(e){}
-    setTimeout(()=>doSpeak(text,true),withChime===false?120:700);   // speak after the chime
-  }
-  window.speakAlert=speak;
 
-  /* ---------- Buttons ---------- */
-  btn.addEventListener("click",()=>{
-    enabled=!enabled;
-    try{ localStorage.setItem("saferoute-voice",enabled?"on":"off"); }catch(e){}
+    // Cancel stale speech first, then start a fresh utterance. Keep a strong
+    // reference until onend/onerror; explicitly set a supported voice if present.
+    try { synth.cancel(); } catch(e) {}
+    activeUtterance = null;
+
+    window.setTimeout(() => {
+      if (!enabled) return;
+      try {
+        loadVoices();
+        const utterance = new SpeechSynthesisUtterance(message);
+        const voice = chooseVoice();
+        utterance.voice = voice || null;
+        utterance.lang = voice ? voice.lang : "en-IN";
+        utterance.rate = 0.96;
+        utterance.pitch = 1;
+        utterance.volume = 1;
+        activeUtterance = utterance;
+
+        utterance.onstart = () => btn.classList.add("speaking");
+        utterance.onend = () => {
+          btn.classList.remove("speaking");
+          if (activeUtterance === utterance) activeUtterance = null;
+        };
+        utterance.onerror = event => {
+          btn.classList.remove("speaking");
+          if (activeUtterance === utterance) activeUtterance = null;
+          const reason = event && event.error ? event.error : "speech error";
+          if (reason !== "canceled" && reason !== "interrupted") {
+            console.warn("[SafeRoute] Speech synthesis error:", reason);
+            showCaption("Voice playback failed (" + reason + "). Check your device volume and installed speech voices.", true);
+          }
+        };
+
+        if (synth.paused) synth.resume();
+        synth.speak(utterance);
+        // Some Chromium builds can remain paused after a previous cancel.
+        window.setTimeout(() => {
+          if (enabled && activeUtterance === utterance && synth.paused) synth.resume();
+        }, 300);
+      } catch(error) {
+        console.error("[SafeRoute] Could not start speech:", error);
+        showCaption("Could not start voice playback. Try the voice test button or reload the page.", true);
+      }
+    }, 120);
+  }
+  window.speakAlert = speak;
+
+  btn.addEventListener("click", () => {
+    enabled = !enabled;
+    try { localStorage.setItem("saferoute-voice", enabled ? "on" : "off"); } catch(e) {}
     paint();
-    if(enabled) showCaption("Route alerts are ON.",false,3000);
-    else{
-      try{ synth&&synth.cancel(); }catch(e){}
+    if (enabled) {
+      showCaption("Voice alerts are ON. Use the microphone button to test speech.", false, 3500);
+    } else {
+      try { if (hasSpeech) synth.cancel(); } catch(e) {}
+      activeUtterance = null;
       btn.classList.remove("speaking");
-      showCaption("Route alerts are muted.",false,3000);
+      showCaption("Voice alerts are muted.", false, 2500);
     }
   });
 
-  testBtn.addEventListener("click",()=>{
+  testBtn.addEventListener("click", () => {
+    // The test is initiated directly by this button click to satisfy browser
+    // autoplay / user-activation requirements.
+    enabled = true;
+    try { localStorage.setItem("saferoute-voice", "on"); } catch(e) {}
+    paint();
     loadVoices();
-    const v=hasSpeech ? pickVoice() : null;
-    const info=!hasSpeech
-      ? "No speech support in this browser."
-      : "Voices found: "+voices.length+(v ? ". Using: "+v.name+(v.localService?" (on-device)":" (online)") : ". None available.");
-    console.log("[SafeRoute voice]",info,voices.map(x=>x.name+" ["+x.lang+"]"));
-    chime();
-    showCaption("Testing… "+info,false,7000);
-    if(!hasSpeech) return;
-    retried=false;
-    try{ synth.cancel(); }catch(e){}
-    setTimeout(()=>doSpeak("Voice test. Safest route found. Distance four point two kilometres. Estimated time nine minutes.",true),700);
+    if (!hasSpeech) {
+      showCaption("This browser does not support speech synthesis. Open this page in Chrome or Edge.", true);
+      return;
+    }
+    const selected = chooseVoice();
+    const diagnostic = voices.length
+      ? "Voice test starting. " + (selected ? "Using " + selected.name + "." : "Using the browser default voice.")
+      : "Voice test starting with the browser default voice.";
+    showCaption(diagnostic, false, 5000);
+    speak("SafeRoute Keralam voice test. The recommended route and estimated travel time will be announced.", false);
   });
 
-  /* ---------- Announce when a route is found ---------- */
-  function announceFrom(box){
-    const lines=box.innerHTML.split(/<br\s*\/?>/i).map(h=>{
-      const d=document.createElement("div"); d.innerHTML=h; return d.textContent.trim();
+  function announceRecommendedRoute(){
+    const routeBox = best.querySelector(".route-box");
+    if (!routeBox || !enabled) return;
+
+    const text = routeBox.textContent || "";
+    const lines = routeBox.innerHTML.split(/<br\s*\/?>/i).map(htmlLine => {
+      const holder = document.createElement("div");
+      holder.innerHTML = htmlLine;
+      return holder.textContent.trim();
     });
-    const isAmb=(lines[0]||"").includes("Ambulance");
-    const dest=(lines[1]||"").replace(/^[^:]*:\s*/,"").trim();
-    const km=(box.textContent.match(/Actual road distance:\s*([\d.]+)\s*km/)||[])[1];
-    const mn=(box.textContent.match(/Estimated driving time:\s*([\d.]+)\s*min/)||[])[1];
-    const close=/CLOSE DECISION/i.test(box.textContent);
-    let msg="Safest route found"+(dest ? " to "+dest : "")+".";
-    if(km) msg+=" Distance "+parseFloat(km).toFixed(1)+" kilometres.";
-    if(mn) msg+=" Estimated time "+Math.round(parseFloat(mn))+" minutes.";
-    msg+= close ? " This is a close decision. Verify road conditions before dispatch."
-                : (isAmb ? " Proceed with caution." : "");
-    speak(msg);
+    const routeLine = lines.find(line => /Recommended route:/i.test(line)) || "";
+    const destinationLine = lines.find(line => /(?:Hospital destination|Relief camp \/ evacuation centre):/i.test(line)) || "";
+    const route = (routeLine.match(/Recommended route:\s*(.*)/i) || [])[1] || "recommended route";
+    const destination = (destinationLine.match(/:\s*(.*)/) || [])[1] || "";
+    const distance = (text.match(/Actual road distance:\s*([\d.]+)\s*km/i) || [])[1];
+    const eta = (text.match(/Estimated driving time:\s*([\d.]+)\s*min/i) || [])[1];
+    const vehicle = getSelectedVehicle() === "ambulance" ? "Ambulance" : "Relief truck";
+    const closeDecision = /CLOSE DECISION/i.test(text);
+
+    const signature = [vehicle, destination, route, distance, eta, closeDecision].join("|");
+    if (signature === lastAnnouncement) return;
+    lastAnnouncement = signature;
+
+    let message = vehicle + " route calculated. ";
+    if (destination) message += "Destination " + destination + ". ";
+    message += "Recommended safest route is " + route + ". ";
+    if (distance) message += "Road distance " + Number(distance).toFixed(1) + " kilometres. ";
+    if (eta) {
+      const minutes = Math.max(1, Math.round(Number(eta)));
+      message += "Estimated travel time " + minutes + (minutes === 1 ? " minute. " : " minutes. ");
+    }
+    if (closeDecision) message += "The route scores are close. Please verify road conditions before dispatch.";
+    else message += "Please proceed with caution and follow local road instructions.";
+    speak(message);
   }
-  new MutationObserver(()=>{
-    const box=best.querySelector(".route-box");
-    if(box && enabled) announceFrom(box);
-  }).observe(best,{childList:true,subtree:true});
+
+  // Debounce DOM updates and announce each newly calculated route only once.
+  const routeObserver = new MutationObserver(() => {
+    clearTimeout(observerTimer);
+    observerTimer = setTimeout(announceRecommendedRoute, 350);
+  });
+  routeObserver.observe(best, {childList:true, subtree:true, characterData:true});
+
+  // If the user enables voice after a route has already been calculated,
+  // announce that route immediately.
+  btn.addEventListener("click", () => {
+    if (enabled) {
+      lastAnnouncement = "";
+      setTimeout(announceRecommendedRoute, 250);
+    }
+  });
 })();
 
 renderWeights();
