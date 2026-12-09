@@ -5,11 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SafeRoute Keralam | AHP Emergency Vehicle Routing</title>
 
+<link rel="preconnect" href="https://overpass-api.de" crossorigin>
+<link rel="preconnect" href="https://overpass.kumi.systems" crossorigin>
+<link rel="preconnect" href="https://router.project-osrm.org" crossorigin>
 <link rel="stylesheet"
       href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       crossorigin=""/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
 
 <style>
 *{box-sizing:border-box}
@@ -614,51 +617,113 @@ function detectCurrentLocation(){
 
 /* ---------- Nearby emergency destinations ---------- */
 
-async function loadNearbyHospitals(lat,lon){
-  // Overpass endpoints can be overloaded. Use a bounded request and fail over
-  // to another public endpoint instead of leaving the UI stuck on "Loading".
-  const endpoints=[
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter"
-  ];
+/* ---- Fast hospital loader: parallel servers + small radius first + cache ---- */
 
-  const query=`
-[out:json][timeout:18];
+const OVERPASS_ENDPOINTS=[
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter"
+];
+
+// Ask ALL servers at the same time; the first good answer wins and the
+// slower requests are cancelled (instead of waiting for each one to time out).
+function overpassRace(query,timeoutMs){
+  const controllers=OVERPASS_ENDPOINTS.map(()=>new AbortController());
+  const timer=setTimeout(()=>controllers.forEach(c=>c.abort()),timeoutMs);
+
+  const attempts=OVERPASS_ENDPOINTS.map(async(endpoint,i)=>{
+    const response=await fetch(endpoint,{
+      method:"POST",
+      body:"data="+encodeURIComponent(query),
+      headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},
+      signal:controllers[i].signal
+    });
+    if(!response.ok) throw new Error("HTTP "+response.status);
+    const data=await response.json();
+    if(!data || !Array.isArray(data.elements)) throw new Error("Bad response");
+    return {data,index:i};
+  });
+
+  return Promise.any(attempts)
+    .then(r=>{
+      controllers.forEach((c,i)=>{ if(i!==r.index) c.abort(); });
+      return r.data;
+    })
+    .finally(()=>clearTimeout(timer));
+}
+
+function hospitalQuery(lat,lon,radius){
+  return `[out:json][timeout:10];
 (
-  nwr["amenity"="hospital"](around:15000,${lat},${lon});
-  nwr["healthcare"="hospital"](around:15000,${lat},${lon});
+  nwr["amenity"="hospital"](around:${radius},${lat},${lon});
+  nwr["healthcare"="hospital"](around:${radius},${lat},${lon});
 );
-out center tags;
-`;
+out center tags;`;
+}
 
-  let lastError=null;
-  for(const endpoint of endpoints){
-    const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),20000);
-    try{
-      const response=await fetch(endpoint,{
-        method:"POST",
-        body:"data="+encodeURIComponent(query),
-        headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},
-        signal:controller.signal
-      });
-      if(!response.ok) throw new Error("Hospital search server returned HTTP "+response.status);
-      const data=await response.json();
+function hospitalCacheKey(lat,lon){
+  return "hospitals:"+lat.toFixed(2)+","+lon.toFixed(2);   // ~1 km grid
+}
+function readHospitalCache(lat,lon){
+  try{
+    const c=JSON.parse(localStorage.getItem(hospitalCacheKey(lat,lon)));
+    if(c && Date.now()-c.t<7*24*3600*1000 && Array.isArray(c.elements)) return c.elements;
+  }catch(e){}
+  return null;
+}
+function writeHospitalCache(lat,lon,elements){
+  try{
+    localStorage.setItem(hospitalCacheKey(lat,lon),JSON.stringify({t:Date.now(),elements}));
+  }catch(e){}
+}
+function elementsToHospitals(elements){
+  return deduplicateHospitals(
+    (elements||[]).map(normalizeHospital).filter(Boolean)
+  ).sort((a,b)=>a.distanceKm-b.distanceKm);
+}
 
-      nearbyHospitals=deduplicateHospitals(
-        (data.elements || []).map(normalizeHospital).filter(Boolean)
-      ).sort((a,b)=>a.distanceKm-b.distanceKm);
-
-      return nearbyHospitals;
-    }catch(err){
-      lastError=err;
-      console.warn("Hospital search endpoint failed:",endpoint,err);
-    }finally{
-      clearTimeout(timer);
-    }
+async function fetchHospitalElements(lat,lon){
+  // Stage 1: small radius = much smaller/faster query (usually enough).
+  try{
+    const near=await overpassRace(hospitalQuery(lat,lon,6000),8000);
+    if(near.elements.length>=3) return near.elements;
+  }catch(e){
+    console.warn("Hospital quick search failed, widening search",e);
   }
-  throw new Error("Nearby hospital search timed out or is temporarily unavailable. Please retry in a moment.");
+  // Stage 2: full 15 km radius only if the quick search found too few.
+  const wide=await overpassRace(hospitalQuery(lat,lon,15000),15000);
+  return wide.elements;
+}
+
+async function loadNearbyHospitals(lat,lon){
+  // 1) Instant: show cached hospitals for this area (if any).
+  const cached=readHospitalCache(lat,lon);
+  if(cached && cached.length){
+    nearbyHospitals=elementsToHospitals(cached);
+    // 2) Refresh silently in the background.
+    fetchHospitalElements(lat,lon).then(fresh=>{
+      writeHospitalCache(lat,lon,fresh);
+      if(getSelectedVehicle()==="ambulance" && fresh.length){
+        const keepId=selectedHospital && selectedHospital.id;
+        nearbyHospitals=elementsToHospitals(fresh);
+        nearbyEmergencyDestinations=nearbyHospitals;
+        renderEmergencyDestinations();
+      }
+    }).catch(()=>{});
+    return nearbyHospitals;
+  }
+
+  // No cache: fetch live.
+  let elements;
+  try{
+    elements=await fetchHospitalElements(lat,lon);
+  }catch(err){
+    console.warn("All hospital servers failed",err);
+    throw new Error("Nearby hospital search timed out or is temporarily unavailable. Please retry in a moment.");
+  }
+  writeHospitalCache(lat,lon,elements);
+  nearbyHospitals=elementsToHospitals(elements);
+  return nearbyHospitals;
 }
 
 async function loadNearbyReliefCamps(lat,lon){
