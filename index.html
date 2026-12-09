@@ -8,83 +8,7 @@
 <link rel="stylesheet"
       href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       crossorigin=""/>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-        crossorigin="">function useMyLocation() {
-  const status = document.getElementById("gpsStatus");
-  const setStatus = (msg, type="info") => {
-    if (!status) return;
-    status.textContent = msg;
-    status.style.background = type === "error" ? "#fef2f2" : (type === "success" ? "#f0fdf4" : "#f8fafc");
-    status.style.borderColor = type === "error" ? "#fecaca" : (type === "success" ? "#bbf7d0" : "#dbe4ee");
-  };
-
-  if (!navigator.geolocation) {
-    setStatus("⚠️ This browser does not support GPS. Please search for your starting location manually.", "error");
-    return;
-  }
-
-  setStatus("📡 Requesting your current location… Please choose Allow if the browser asks for permission.");
-
-  navigator.geolocation.getCurrentPosition(
-    async (position) => {
-      const lat = position.coords.latitude;
-      const lon = position.coords.longitude;
-      const accuracy = Math.round(position.coords.accuracy || 0);
-
-      currentLocation = { lat, lon };
-
-      if (window.gpsMarker) map.removeLayer(window.gpsMarker);
-      if (window.gpsAccuracy) map.removeLayer(window.gpsAccuracy);
-
-      window.gpsMarker = L.marker([lat, lon], {
-        title: "Your current GPS location"
-      }).addTo(map).bindPopup(
-        `<b>📍 Your current location</b><br>Accuracy: ${accuracy} m`
-      );
-
-      window.gpsAccuracy = L.circle([lat, lon], {
-        radius: accuracy,
-        weight: 1,
-        fillOpacity: 0.08
-      }).addTo(map);
-
-      map.setView([lat, lon], 14);
-
-      const startInput = document.getElementById("start");
-      if (startInput) startInput.value = `Current GPS location (${lat.toFixed(5)}, ${lon.toFixed(5)})`;
-
-      setStatus(`✅ GPS location detected. Accuracy: about ${accuracy} m. Loading nearby hospitals…`, "success");
-
-      try {
-        await loadEmergencyDestinations(lat, lon);
-        setStatus(`✅ GPS location detected. Nearby emergency destinations are now shown on the map.`, "success");
-      } catch (err) {
-        console.error(err);
-        setStatus("⚠️ GPS worked, but nearby hospitals could not be loaded. Check your internet connection and try again.", "error");
-      }
-    },
-    (error) => {
-      let message = "⚠️ Unable to access your location.";
-
-      if (error.code === 1) {
-        message = "🚫 Location permission was denied. Allow Location for this GitHub Pages site, then click the GPS button again — or search for your starting location manually.";
-      } else if (error.code === 2) {
-        message = "📡 Your location could not be determined. Turn on device location/GPS and try again, or search for your starting location manually.";
-      } else if (error.code === 3) {
-        message = "⏱️ GPS request timed out. Move to an area with better GPS reception and try again, or search manually.";
-      }
-
-      setStatus(message, "error");
-      console.warn("Geolocation error:", error);
-    },
-    {
-      enableHighAccuracy: true,
-      timeout: 15000,
-      maximumAge: 30000
-    }
-  );
-}
-</script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 
 <style>
@@ -615,52 +539,76 @@ function detectCurrentLocation(){
     return;
   }
 
-  status.innerHTML="📍 Requesting your current location...";
+  status.innerHTML="📍 Detecting your location...";
+
+  // Fast first attempt: browser/network cached location often returns quickly.
+  const fastOptions={enableHighAccuracy:false, timeout:5000, maximumAge:120000};
+
+  const showLocation=async position=>{
+    const lat=position.coords.latitude;
+    const lon=position.coords.longitude;
+    const accuracy=Math.round(position.coords.accuracy || 0);
+
+    currentLocation={lat,lon,display:"My current GPS location"};
+
+    const startInput=document.getElementById("start");
+    startInput.value=`My current location (${lat.toFixed(5)}, ${lon.toFixed(5)})`;
+    startInput.dataset.lat=lat;
+    startInput.dataset.lon=lon;
+
+    if(startMarker) map.removeLayer(startMarker);
+    if(currentLocationMarker) markerLayer.removeLayer(currentLocationMarker);
+    if(currentLocationCircle) markerLayer.removeLayer(currentLocationCircle);
+
+    currentLocationMarker=L.marker([lat,lon],{
+      icon:L.divIcon({
+        className:"",
+        html:"<div class='gps-dot'></div>",
+        iconSize:[18,18],
+        iconAnchor:[9,9]
+      })
+    }).addTo(markerLayer)
+      .bindPopup(`<b>📍 Your current GPS location</b><br>Accuracy: about ${accuracy} m`);
+
+    currentLocationCircle=L.circle([lat,lon],{
+      radius:Math.max(position.coords.accuracy || 50,50),
+      color:"#1683ff",
+      fillOpacity:.10
+    }).addTo(markerLayer);
+
+    map.setView([lat,lon],14);
+    status.innerHTML=`✓ Location detected (accuracy about ${accuracy} m). Loading nearby destinations...`;
+
+    // GPS is already displayed; destination search happens after location detection.
+    loadEmergencyDestinations(lat,lon).catch(err=>{
+      console.error(err);
+      status.innerHTML="✓ GPS detected, but nearby destinations could not be loaded. Please try again.";
+    });
+  };
 
   navigator.geolocation.getCurrentPosition(
-    async position=>{
-      const lat=position.coords.latitude;
-      const lon=position.coords.longitude;
-
-      currentLocation={lat,lon,display:"My current GPS location"};
-
-      document.getElementById("start").value=
-        `My current location (${lat.toFixed(5)}, ${lon.toFixed(5)})`;
-      document.getElementById("start").dataset.lat=lat;
-      document.getElementById("start").dataset.lon=lon;
-
-      if(startMarker) map.removeLayer(startMarker);
-
-      currentLocationMarker=L.marker([lat,lon],{
-        icon:L.divIcon({
-          className:"",
-          html:"<div class='gps-dot'></div>",
-          iconSize:[18,18],
-          iconAnchor:[9,9]
-        })
-      }).addTo(markerLayer)
-        .bindPopup("<b>📍 Your current GPS location</b>")
-        .openPopup();
-
-      currentLocationCircle=L.circle([lat,lon],{
-        radius:Math.max(position.coords.accuracy || 50,50),
-        color:"#1683ff",
-        fillOpacity:.10
-      }).addTo(markerLayer);
-
-      map.setView([lat,lon],14);
-
-      status.innerHTML="✓ GPS location detected. Finding nearby emergency destinations...";
-      await loadEmergencyDestinations(lat,lon);
-    },
+    showLocation,
     error=>{
-      let msg="Unable to obtain GPS location.";
-      if(error.code===1) msg="Location permission was denied. Please allow location access and try again.";
-      if(error.code===2) msg="Your location could not be determined.";
-      if(error.code===3) msg="GPS request timed out.";
-      status.innerHTML="<span class='error'>"+msg+"</span>";
+      // If the quick/cached request fails, retry with satellite/high accuracy.
+      if(error.code===1){
+        status.innerHTML="<span class='error'>Location permission was denied. Please allow location access and try again.</span>";
+        return;
+      }
+      status.innerHTML="📡 Quick location unavailable; trying precise GPS...";
+      navigator.geolocation.getCurrentPosition(
+        showLocation,
+        preciseError=>{
+          let msg="Unable to obtain GPS location.";
+          if(preciseError.code===1) msg="Location permission was denied. Please allow location access and try again.";
+          if(preciseError.code===2) msg="Your location could not be determined. Turn on device location/GPS.";
+          if(preciseError.code===3) msg="GPS request timed out. Try outdoors or search your starting point manually.";
+          status.innerHTML="<span class='error'>"+msg+"</span>";
+          console.warn("Geolocation error:",preciseError);
+        },
+        {enableHighAccuracy:true,timeout:10000,maximumAge:60000}
+      );
     },
-    {enableHighAccuracy:true,timeout:15000,maximumAge:30000}
+    fastOptions
   );
 }
 
